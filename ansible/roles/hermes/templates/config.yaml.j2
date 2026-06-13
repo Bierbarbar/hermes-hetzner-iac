@@ -1,0 +1,23 @@
+# Managed by Ansible (roles/hermes). Do not edit by hand —
+# make changes in inventories/production/group_vars/all/vars.yml.
+#
+# Provider auth: Nous Portal uses OAuth (no key in the .env). Run once after
+# the deploy:  docker exec -it hermes hermes setup --portal
+
+model:
+  provider: {{ hermes_provider }}
+  default: {{ hermes_model }}
+{% if hermes_base_url is defined and hermes_base_url %}
+  base_url: {{ hermes_base_url }}
+{% endif %}
+
+{% if hermes_fallback_providers is defined and hermes_fallback_providers %}
+# Error fallback (429 / 5xx / auth) — per turn, then back to the primary model.
+fallback_providers:
+{{ hermes_fallback_providers | to_nice_yaml(indent=2) | indent(2, true) }}
+{% endif %}
+{% if hermes_auxiliary is defined and hermes_auxiliary %}
+# Per-task models. Slots not listed here use the main model.
+auxiliary:
+{{ hermes_auxiliary | to_nice_yaml(indent=2) | indent(2, true) }}
+{% endif %}

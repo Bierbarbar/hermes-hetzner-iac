@@ -1,0 +1,5 @@
+---
+- name: Restart Hermes
+  community.docker.docker_compose_v2:
+    project_src: "{{ hermes_data_dir }}"
+    state: restarted

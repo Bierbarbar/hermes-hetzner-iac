@@ -1,0 +1,144 @@
+---
+- name: Ensure Hermes project directory exists
+  ansible.builtin.file:
+    path: "{{ hermes_data_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure Hermes state directory exists (owned by the container user)
+  ansible.builtin.file:
+    path: "{{ hermes_data_dir }}/state"
+    state: directory
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0750"
+
+# C1 = seed once: only create config.yaml if it is missing. After that it
+# belongs to Hermes/the picker at runtime (force: false does NOT overwrite).
+# Important default values are documented in vars.yml.
+- name: Seed Hermes config.yaml (only if not present)
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ hermes_data_dir }}/state/config.yaml"
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0640"
+    force: false
+  notify: Restart Hermes
+
+- name: Seed Hermes SOUL.md (personality, only if not present)
+  ansible.builtin.copy:
+    src: SOUL.md
+    dest: "{{ hermes_data_dir }}/state/SOUL.md"
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0644"
+    force: false
+
+- name: Deploy Hermes .env (secrets from the Vault)
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ hermes_data_dir }}/state/.env"
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0600"
+  notify: Restart Hermes
+
+- name: Deploy Hermes docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ hermes_data_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Hermes
+
+- name: Start Hermes
+  community.docker.docker_compose_v2:
+    project_src: "{{ hermes_data_dir }}"
+    state: present
+    pull: always
+
+# --- Tools on the volume (himalaya, claude) — idempotent ----------------------
+# Volume install instead of a custom image: the Hermes user's HOME is /opt/data
+# (the volume), so /opt/data/.local/bin/* persists. The official image stays
+# unchanged and freely upgradable. Binaries live host-side under state/.local/bin.
+- name: Check whether himalaya is installed
+  ansible.builtin.stat:
+    path: "{{ hermes_data_dir }}/state/.local/bin/himalaya"
+  register: himalaya_bin
+
+- name: Install himalaya CLI (on the volume)
+  community.docker.docker_container_exec:
+    container: hermes
+    user: "0"
+    command: bash -lc "curl -sSL https://raw.githubusercontent.com/pimalaya/himalaya/master/install.sh | PREFIX=/opt/data/.local sh"
+  when: not himalaya_bin.stat.exists
+
+- name: Check whether Claude Code is installed
+  ansible.builtin.stat:
+    path: "{{ hermes_data_dir }}/state/.local/bin/claude"
+  register: claude_bin
+
+- name: Install Claude Code (npm, on the volume)
+  community.docker.docker_container_exec:
+    container: hermes
+    user: "0"
+    command: bash -lc "npm install -g @anthropic-ai/claude-code --prefix /opt/data/.local"
+  when: not claude_bin.stat.exists
+
+- name: Ensure the agent shell PATH (.bashrc for the agent, .profile for login shells)
+  ansible.builtin.lineinfile:
+    path: "{{ hermes_data_dir }}/state/{{ item }}"
+    line: 'export PATH=$HOME/.local/bin:$PATH'
+    create: true
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0644"
+  loop:
+    - .bashrc
+    - .profile
+
+- name: Set tool ownership to the container user
+  ansible.builtin.file:
+    path: "{{ hermes_data_dir }}/state/.local"
+    state: directory
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    recurse: true
+
+# --- himalaya mail config -----------------------------------------------------
+- name: himalaya config directory
+  ansible.builtin.file:
+    path: "{{ hermes_data_dir }}/state/.config/himalaya"
+    state: directory
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0700"
+
+- name: Secrets directory (mail password)
+  ansible.builtin.file:
+    path: "{{ hermes_data_dir }}/state/.secrets"
+    state: directory
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0700"
+
+- name: Mail password file (from Vault, without newline)
+  ansible.builtin.copy:
+    content: "{{ vault_hermes_mail_password }}"
+    dest: "{{ hermes_data_dir }}/state/.secrets/mail-pass"
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0600"
+  no_log: true
+
+- name: Deploy himalaya config.toml
+  ansible.builtin.template:
+    src: himalaya-config.toml.j2
+    dest: "{{ hermes_data_dir }}/state/.config/himalaya/config.toml"
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0600"

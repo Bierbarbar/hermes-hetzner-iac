@@ -1,0 +1,28 @@
+# Terraform
+terraform/.terraform/
+terraform/terraform.tfstate
+terraform/terraform.tfstate.backup
+terraform/terraform.tfvars
+terraform/.terraformrc
+# .terraform.lock.hcl is intentionally tracked (provider pinning, reproducibility)
+
+# Ansible
+ansible/inventories/production/group_vars/all/vault.yml
+ansible/*.retry
+ansible/.vault_pass
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

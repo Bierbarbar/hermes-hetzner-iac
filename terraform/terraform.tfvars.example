@@ -1,0 +1,14 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# terraform.tfvars is NOT checked into Git (see .gitignore).
+
+# API token from a DEDICATED Hetzner Cloud project for Hermes
+# (project isolation from the mail server — separate token).
+# Hetzner Cloud Console -> new project "hermes" -> Security -> API Tokens
+hcloud_token = "YOUR_HETZNER_CLOUD_API_TOKEN_FOR_HERMES_PROJECT"
+
+server_name     = "hermes"
+server_type     = "cx23"   # 2 vCPU, 4 GB — enough for API inference
+server_location = "nbg1"
+volume_size     = 10
+
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"

@@ -1,0 +1,14 @@
+# Managed by Ansible (roles/backup).
+[Unit]
+Description=Hermes Restic Backup → Hetzner Storage Box
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Set HOME so restic uses its persistent cache (~/.cache/restic) —
+# otherwise every run re-reads all files (slower) + cache warning.
+Environment=HOME=/root
+ExecStart=/usr/local/bin/hermes-restic-backup.sh
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,27 @@
+# Save this file as vault.yml and encrypt it with Ansible Vault:
+#   ansible-vault encrypt vault.yml
+#
+# After that, only edit it via  ansible-vault edit vault.yml.
+# Store the vault password in .vault_pass (not in Git!).
+#
+# NOTE: Nous Portal authenticates via OAuth (hermes setup --portal),
+# NOT via API key — so there is NO LLM key here. This vault only holds
+# optional messaging tokens.
+#
+# IMPORTANT: NEVER set an ANTHROPIC_API_KEY here. Once it lands in the env,
+# a later integrated Claude Code would use the expensive API instead of your
+# Max subscription (see docs/setup.md, Phase 2).
+
+---
+# Optional: Telegram bot token (from @BotFather). Only needed if you use Hermes
+# via Telegram. Verify the exact env variable name after the first start
+# with  docker exec -it hermes hermes config.
+# vault_telegram_bot_token: "123456:ABC-DEF..."
+
+# Backup (D1): two separate secrets.
+#  1) Login on the Storage Box sub-account (sftp, password auth via rclone).
+# vault_storagebox_password: "<sub-account-password>"
+#  2) Restic repository password — encrypts the backup repo itself.
+#     WITHOUT this password the backups are UNRECOVERABLE — also store it in
+#     KeePassXC!
+# vault_restic_password: "<long-random-password>"

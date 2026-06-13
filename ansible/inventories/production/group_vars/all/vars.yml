@@ -1,0 +1,128 @@
+---
+# ============================================================================
+# General server settings
+# ============================================================================
+timezone: "Europe/Berlin"
+data_dir: /data
+server_swap_size: "2G"
+
+# Address for unattended-upgrades reports / alerts
+admin_email: "you@example.com"
+
+# ============================================================================
+# Hermes – container
+# ============================================================================
+# TODO: For production, pin to a version+digest instead of :latest,
+#       e.g. "nousresearch/hermes-agent:0.15@sha256:...".
+hermes_image: "nousresearch/hermes-agent:latest"
+hermes_data_dir: "{{ data_dir }}/hermes"
+
+# UID/GID the container runs as (s6-overlay drops to these values).
+# The state directory is chowned to these IDs.
+hermes_uid: 10000
+hermes_gid: 10000
+
+# The dashboard binds ONLY to 127.0.0.1 → access via SSH tunnel:
+#   ssh -N -L 8765:127.0.0.1:8765 root@<server>
+hermes_dashboard_enabled: true
+hermes_dashboard_host: "127.0.0.1"
+hermes_dashboard_port: 8765
+
+# ============================================================================
+# Hermes – model strategy (Nous Portal as the backbone)
+# ============================================================================
+# Nous Portal routes internally via OpenRouter but bills through YOUR Nous
+# subscription (thereby supporting the makers of Hermes). Authentication runs
+# via OAuth (NOT via API key) → run once after the deploy:
+#   docker exec -it hermes hermes setup --portal
+# The token ends up in {{ hermes_data_dir }}/state/auth.json (persistent).
+#
+# "Model per task": the main model does the reasoning, while the auxiliary slots
+# route secondary tasks to cheaper/faster models — all through the one Nous
+# subscription.
+hermes_provider: "nous"
+hermes_base_url: "https://inference-api.nousresearch.com/v1"
+
+# Main model (reasoning, tool loop). Must have >= 64k context (Hermes requirement).
+hermes_model: "deepseek/deepseek-v4-pro"
+
+# Error fallback (NOT quality): kicks in automatically on 429/5xx/auth errors.
+hermes_fallback_providers:
+  - provider: nous
+    model: "anthropic/claude-sonnet-4.6"
+
+# Per-task models. "auto" (or omitting the slot) = use the main model.
+# Here: cheap Flash models for token-heavy routine tasks.
+hermes_auxiliary:
+  compression:
+    provider: nous
+    model: "google/gemini-3-flash"
+  web_extract:
+    provider: nous
+    model: "google/gemini-3-flash"
+  vision:
+    provider: nous
+    model: "google/gemini-3-flash"
+  approval:
+    provider: nous
+    model: "anthropic/claude-haiku-4.5"
+
+# ============================================================================
+# Hermes – mail (own mailbox on an IMAP/SMTP server)
+# Connection details are non-secret; the password lives in the Vault
+# (vault_hermes_mail_password). Optional — only needed if Hermes should use/
+# receive on its own mailbox. Otherwise omit this block + the gateway.
+# ============================================================================
+hermes_mail_address: "hermes@example.com"
+hermes_mail_user: "hermes@example.com"
+hermes_imap_host: "mail.example.com"
+hermes_imap_port: 993
+hermes_smtp_host: "mail.example.com"
+hermes_smtp_port: 587
+
+# Email gateway: you mail/forward to hermes@example.com → Hermes acts +
+# replies in the thread. ONLY these senders are allowed to command it (security!).
+hermes_email_gateway_enabled: true
+hermes_email_allowed_users: "you@example.com"
+
+# ============================================================================
+# Hermes – Telegram allowlist (non-secret: numeric user IDs)
+# Only these IDs are allowed to talk to the bot. Pairing approval has a case
+# bug, hence the static allowlist. Token lives in the Vault (vault_telegram_bot_token).
+# ============================================================================
+hermes_telegram_allowed_users: "123456789"  # your numeric Telegram user ID (from @userinfobot)
+
+# ============================================================================
+# Backup (D1) – Restic → Hetzner Storage Box (dedicated sub-account)
+# ============================================================================
+# Backs up the entire Hermes state. Hetzner's native snapshots do NOT cover
+# volumes → Restic is the only real backup. Transport: rclone (sftp) with
+# PASSWORD auth (the sub-account has no SSH key). Two Vault secrets:
+#   - vault_storagebox_password  → login on the sub-account (sftp)
+#   - vault_restic_password      → encrypts the Restic repo itself
+#
+# ACTIVATION: set host/user below + both Vault secrets → roll out:
+#   ansible-playbook playbooks/site.yml --tags backup
+backup_enabled: true
+
+# Storage Box connection (non-secret). Sub-account used ONLY by Hermes.
+# IMPORTANT: Hetzner Storage Boxes speak external SSH/SFTP on port 23!
+backup_storagebox_host: "uXXXXXX.your-storagebox.de"
+backup_storagebox_user: "uXXXXXX-sub1"
+backup_storagebox_port: 23
+
+# Restic repo path relative to the (chrooted) home of the sub-account.
+backup_restic_repo_path: "hermes-restic"
+
+# What gets backed up (the entire valuable state).
+backup_paths:
+  - "{{ hermes_data_dir }}/state"
+
+# Retention (restic forget --prune).
+backup_keep_daily: 7
+backup_keep_weekly: 4
+backup_keep_monthly: 6
+
+# Schedule (systemd OnCalendar) – daily at 03:00 + randomized delay.
+backup_oncalendar: "*-*-* 03:00:00"
+backup_randomized_delay_sec: 1800

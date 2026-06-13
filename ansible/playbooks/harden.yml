@@ -1,0 +1,16 @@
+---
+- name: Security Hardening (standalone)
+  hosts: hermes_servers
+  become: true
+
+  roles:
+    - role: devsec.hardening.ssh_hardening
+      tags: [ssh]
+      vars:
+        ssh_permit_root_login: "without-password"
+        ssh_max_auth_retries: 6
+        ssh_allow_users: []
+        ssh_deny_users: []
+        ssh_allow_tcp_forwarding: "local"
+    - role: devsec.hardening.os_hardening
+      tags: [os]

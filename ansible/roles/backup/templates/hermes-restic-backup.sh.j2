@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/backup). Hermes state → Hetzner Storage Box.
+set -euo pipefail
+
+# shellcheck disable=SC1091
+source /etc/restic/hermes.env
+
+# Initialize the repo on first run (idempotent).
+if ! restic snapshots >/dev/null 2>&1; then
+    echo "Restic repo not found — initializing ${RESTIC_REPOSITORY}"
+    restic init
+fi
+
+echo "Starting backup …"
+restic backup {{ backup_paths | join(' ') }} \
+    --tag hermes \
+    --host {{ inventory_hostname }}
+
+echo "Cleaning up old snapshots …"
+restic forget \
+    --tag hermes \
+    --keep-daily {{ backup_keep_daily }} \
+    --keep-weekly {{ backup_keep_weekly }} \
+    --keep-monthly {{ backup_keep_monthly }} \
+    --prune
+
+echo "Integrity check …"
+restic check
+
+echo "Backup finished."

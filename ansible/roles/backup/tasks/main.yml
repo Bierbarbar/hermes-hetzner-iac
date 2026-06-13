@@ -1,0 +1,150 @@
+---
+# D1 — Backup: Restic → Hetzner Storage Box (dedicated sub-account).
+# Backs up the entire valuable Hermes state (memory, skills, history,
+# auth.json, config, SOUL.md). IMPORTANT: Hetzner's native snapshots/backups
+# do NOT cover attached volumes → Restic is the only real backup.
+#
+# Transport: rclone (sftp) with PASSWORD auth (the sub-account has no
+# SSH key). Two separate secrets in the vault:
+#   - vault_storagebox_password  → login to the Storage Box sub-account (sftp)
+#   - vault_restic_password      → encrypts the Restic repo itself
+#
+# Activation: once host/user (vars.yml) + both vault secrets are set,
+# the role creates rclone.conf, deploys the script/timer and enables the backup.
+
+- name: Install restic + rclone
+  ansible.builtin.apt:
+    name:
+      - restic
+      - rclone
+    state: present
+
+- name: Determine activation status (credentials complete?)
+  ansible.builtin.set_fact:
+    backup_ready: >-
+      {{ (backup_storagebox_host | default('') | length > 0)
+         and (backup_storagebox_user | default('') | length > 0)
+         and (vault_storagebox_password is defined and vault_storagebox_password | length > 0)
+         and (vault_restic_password is defined and vault_restic_password | length > 0) }}
+
+- name: "Note — backup not yet active"
+  ansible.builtin.debug:
+    msg: >-
+      Backup is NOT YET active. The following are missing (at least one):
+      host={{ (backup_storagebox_host | default('')) | length > 0 }},
+      user={{ (backup_storagebox_user | default('')) | length > 0 }},
+      vault_storagebox_password={{ vault_storagebox_password is defined and (vault_storagebox_password | length > 0) }},
+      vault_restic_password={{ vault_restic_password is defined and (vault_restic_password | length > 0) }}.
+      Set backup_storagebox_host/user in vars.yml, then roll out again.
+  when: not backup_ready
+
+# --- From here on only if the credentials are complete (activation) -----------
+- name: rclone config directory
+  ansible.builtin.file:
+    path: /root/.config/rclone
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: backup_ready
+
+- name: Check whether rclone.conf exists
+  ansible.builtin.stat:
+    path: /root/.config/rclone/rclone.conf
+  register: rclone_conf
+  when: backup_ready
+
+# rclone obscure is non-deterministic → write the config only on first
+# creation (idempotent). To rotate credentials: delete the file + run the role again.
+- name: Obfuscate Storage Box password (only on first creation)
+  ansible.builtin.command:
+    cmd: rclone obscure -
+    stdin: "{{ vault_storagebox_password }}"
+  register: rclone_pass
+  changed_when: false
+  no_log: true
+  when: backup_ready and not rclone_conf.stat.exists
+
+- name: Write rclone.conf (only on first creation)
+  ansible.builtin.copy:
+    dest: /root/.config/rclone/rclone.conf
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      [hermes-storagebox]
+      type = sftp
+      host = {{ backup_storagebox_host }}
+      user = {{ backup_storagebox_user }}
+      port = {{ backup_storagebox_port }}
+      pass = {{ rclone_pass.stdout }}
+      shell_type = none
+  no_log: true
+  when: backup_ready and not rclone_conf.stat.exists
+
+- name: Store Restic repository password
+  ansible.builtin.copy:
+    content: "{{ vault_restic_password }}"
+    dest: /root/.restic-password
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: backup_ready
+
+- name: Restic env directory
+  ansible.builtin.file:
+    path: /etc/restic
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  when: backup_ready
+
+- name: Restic env file
+  ansible.builtin.template:
+    src: hermes.env.j2
+    dest: /etc/restic/hermes.env
+    owner: root
+    group: root
+    mode: "0640"
+  when: backup_ready
+
+- name: Deploy backup script
+  ansible.builtin.template:
+    src: hermes-restic-backup.sh.j2
+    dest: /usr/local/bin/hermes-restic-backup.sh
+    owner: root
+    group: root
+    mode: "0750"
+  when: backup_ready
+
+- name: Deploy systemd service
+  ansible.builtin.template:
+    src: hermes-restic-backup.service.j2
+    dest: /etc/systemd/system/hermes-restic-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  when: backup_ready
+
+- name: Deploy systemd timer
+  ansible.builtin.template:
+    src: hermes-restic-backup.timer.j2
+    dest: /etc/systemd/system/hermes-restic-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  when: backup_ready
+
+- name: Reload systemd (immediately, before enabling the timer)
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable backup timer
+  ansible.builtin.systemd:
+    name: hermes-restic-backup.timer
+    enabled: true
+    state: started
+  when: backup_ready

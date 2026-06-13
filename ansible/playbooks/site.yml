@@ -1,0 +1,35 @@
+---
+- name: Fully set up Hermes Agent
+  hosts: hermes_servers
+  become: true
+
+  roles:
+    - role: base
+      tags: [base]
+
+    - role: devsec.hardening.ssh_hardening
+      tags: [hardening, ssh]
+      vars:
+        # Allow root login via SSH key (no password). Without this,
+        # devsec.hardening sets PermitRootLogin=no → self-lockout.
+        ssh_permit_root_login: "without-password"
+        # The default of 2 is tight when ssh-agent offers multiple keys.
+        ssh_max_auth_retries: 6
+        ssh_allow_users: []
+        ssh_deny_users: []
+        # Allow local port forwarding — for the dashboard SSH tunnel
+        # (ssh -L 8765:127.0.0.1:8765). Remote forwarding/agent stay off.
+        ssh_allow_tcp_forwarding: "local"
+
+    - role: devsec.hardening.os_hardening
+      tags: [hardening, os]
+
+    - role: docker
+      tags: [docker]
+
+    - role: hermes
+      tags: [hermes]
+
+    - role: backup
+      tags: [backup]
+      when: backup_enabled | default(true)

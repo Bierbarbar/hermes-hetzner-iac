@@ -1,0 +1,143 @@
+---
+- name: Update system packages
+  ansible.builtin.apt:
+    update_cache: true
+    upgrade: safe
+    cache_valid_time: 3600
+
+- name: Install required packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - wget
+      - git
+      - vim
+      - htop
+      - unzip
+      - ca-certificates
+      - gnupg
+      - lsb-release
+      - chrony
+      - fail2ban
+      - unattended-upgrades
+      - apt-listchanges
+      - needrestart
+    state: present
+
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Start and enable Chrony
+  ansible.builtin.service:
+    name: chronyd
+    state: started
+    enabled: true
+
+# --- Fail2ban: SSH protection (important, since port 22 is open) --------------
+- name: "Fail2ban: enable sshd jail"
+  ansible.builtin.copy:
+    content: |
+      [sshd]
+      enabled = true
+      backend = systemd
+      maxretry = 5
+      findtime = 10m
+      bantime = 1h
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Fail2ban
+
+- name: Start and enable Fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true
+
+# --- Unattended-Upgrades -------------------------------------------------------
+- name: "Unattended-Upgrades: periodic config"
+  ansible.builtin.copy:
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: "Unattended-Upgrades: reboot policy"
+  ansible.builtin.copy:
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "03:30";
+      Unattended-Upgrade::Mail "{{ admin_email }}";
+      Unattended-Upgrade::MailReport "on-change";
+      Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+      Unattended-Upgrade::Remove-Unused-Dependencies "true";
+    dest: /etc/apt/apt.conf.d/52unattended-upgrades-local
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- Swap ---------------------------------------------------------------------
+- name: Create swap file (idempotent, size from vars)
+  ansible.builtin.command:
+    cmd: "fallocate -l {{ server_swap_size }} /swapfile"
+    creates: /swapfile
+
+- name: Set swap permissions
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Check swap format
+  ansible.builtin.command:
+    cmd: blkid -o value -s TYPE /swapfile
+  register: swapfile_type
+  changed_when: false
+  failed_when: false
+
+- name: Format swap (only if not yet swap-formatted)
+  ansible.builtin.command:
+    cmd: mkswap /swapfile
+  when: swapfile_type.stdout | default('') != 'swap'
+
+- name: Add swap to fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    line: "/swapfile none swap sw 0 0"
+    regexp: '^/swapfile\s+'
+    state: present
+
+- name: Enable swap (if not already active)
+  ansible.builtin.shell: |
+    set -o pipefail
+    if ! swapon --show | grep -q '/swapfile'; then
+      swapon /swapfile
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+# --- Data directories ---------------------------------------------------------
+- name: Create Hermes data base directory
+  ansible.builtin.file:
+    path: "{{ data_dir }}/hermes"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create Hermes state directory (owned by the container user)
+  ansible.builtin.file:
+    path: "{{ data_dir }}/hermes/state"
+    state: directory
+    owner: "{{ hermes_uid }}"
+    group: "{{ hermes_gid }}"
+    mode: "0750"
